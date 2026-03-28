@@ -2,46 +2,38 @@
 FastAPI backend — serves web UI and handles capture control.
 
 Endpoints:
-  GET  /              → UI
-  POST /fov-check     → start 5s FOV check
-  GET  /fov-stream    → MJPEG stream of FOV check frames
-  POST /start         → start 60s recording (only if FOV passed)
-  POST /stop          → stop recording early
-  GET  /status        → current state JSON
-  WS   /ws            → real-time state updates to UI
+  GET  /          → UI
+  POST /start     → start recording
+  POST /stop      → stop recording early
+  GET  /status    → current state JSON
+  WS   /ws        → real-time state updates to UI
 """
-import asyncio, base64, cv2, logging, threading, time
-import numpy as np
+import asyncio, logging, threading
 from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 import uvicorn
 
-from capture.config import UI_HOST, UI_PORT, FOV_CHECK_SECS, FOV_MIN_DETECTION_FRAMES
-from capture.cameras.fov_check import FOVChecker, FOVResult
-from capture.pipeline.session  import CaptureSession
+from capture.config import UI_HOST, UI_PORT
+from capture.pipeline.session import CaptureSession
 
 log = logging.getLogger(__name__)
 app = FastAPI()
 
 # ── Global state ──────────────────────────────────────────────────
 state = {
-    "status":       "idle",       # idle | fov_checking | fov_passed | fov_failed | recording | converting | complete | error
-    "message":      "Ready",
-    "fov_result":   None,         # FOVResult
-    "session_id":   None,
-    "files":        {},
-    "progress":     0,            # 0-100
+    "status":     "idle",    # idle | recording | converting | uploading | complete | error
+    "message":    "Ready",
+    "session_id": None,
+    "files":      {},
+    "progress":   0,
 }
 
-_fov_checker:  Optional[FOVChecker]      = None
-_session:      Optional[CaptureSession]  = None
-_fov_frame:    Optional[np.ndarray]      = None
-_fov_lock      = threading.Lock()
-_ws_clients    = set()
-_ws_lock       = threading.Lock()
+_session:    Optional[CaptureSession] = None
+_ws_clients  = set()
+_ws_lock     = threading.Lock()
 
 
 def _set_state(**kwargs):
@@ -80,62 +72,12 @@ async def websocket_endpoint(ws: WebSocket):
         with _ws_lock: _ws_clients.discard(ws)
 
 
-# ── FOV check ─────────────────────────────────────────────────────
-@app.post("/fov-check")
-def start_fov_check():
-    global _fov_checker
-    if state["status"] in ("recording", "converting"):
-        return JSONResponse({"error": "Cannot run FOV check during recording"}, 400)
-
-    _set_state(status="fov_checking", message="Running 5s FOV check...", fov_result=None)
-
-    def _run():
-        global _fov_checker, _fov_frame
-        def _frame_cb(frame, detected):
-            global _fov_frame
-            with _fov_lock: _fov_frame = frame.copy()
-
-        _fov_checker = FOVChecker(
-            duration_sec=FOV_CHECK_SECS,
-            min_detection_frames=FOV_MIN_DETECTION_FRAMES,
-            frame_cb=_frame_cb)
-
-        result = _fov_checker.run()
-
-        if result.passed:
-            _set_state(status="fov_passed", message=result.message,
-                       fov_result=result.message)
-        else:
-            _set_state(status="fov_failed", message=result.message,
-                       fov_result=result.message)
-
-    threading.Thread(target=_run, daemon=True).start()
-    return {"ok": True}
-
-
-@app.get("/fov-stream")
-def fov_stream():
-    """MJPEG stream of FOV check frames."""
-    def _gen():
-        while state["status"] == "fov_checking":
-            with _fov_lock:
-                frame = _fov_frame
-            if frame is not None:
-                _, buf = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
-                yield (b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" +
-                       buf.tobytes() + b"\r\n")
-            time.sleep(1/15)
-    return StreamingResponse(_gen(), media_type="multipart/x-mixed-replace; boundary=frame")
-
-
 # ── Recording ─────────────────────────────────────────────────────
 @app.post("/start")
 def start_recording():
     global _session
-    if state["status"] != "fov_passed":
-        return JSONResponse({"error": "FOV check must pass before recording"}, 400)
-    if state["status"] == "recording":
-        return JSONResponse({"error": "Already recording"}, 400)
+    if state["status"] not in ("idle", "complete", "error"):
+        return JSONResponse({"error": "Already recording or converting"}, 400)
 
     def _on_state(s, detail):
         _set_state(status=s, message=detail)
@@ -164,10 +106,6 @@ def get_status():
 
 
 # ── GPIO bridge (called by capture_daemon.py) ─────────────────────
-@app.post("/gpio/fov")
-def gpio_fov():
-    return start_fov_check()
-
 @app.post("/gpio/start")
 def gpio_start():
     return start_recording()

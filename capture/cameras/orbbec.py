@@ -6,8 +6,6 @@ import os, time, select, subprocess, threading, pty, logging
 
 log = logging.getLogger(__name__)
 
-DEVICE_RELEASE_S = 6.0   # wait after FOV check (orbbec_stream) releases device
-
 
 class OrbbecRecorder:
     def __init__(self, bag_path: str, orbbec_rec: str, orbbec_lib: str):
@@ -19,14 +17,6 @@ class OrbbecRecorder:
 
     def start(self) -> bool:
         """Start recording. Returns True if started successfully."""
-        # Wait for device to fully release after orbbec_stream (FOV check)
-        from capture.cameras.fov_check import _last_stop_time
-        since = time.time() - _last_stop_time
-        if since < DEVICE_RELEASE_S:
-            wait = DEVICE_RELEASE_S - since
-            log.info(f"Waiting {wait:.1f}s for Orbbec device to release before recording...")
-            time.sleep(wait)
-
         env = os.environ.copy()
         env["LD_LIBRARY_PATH"] = self.orbbec_lib
         env["QT_QPA_PLATFORM"] = "offscreen"

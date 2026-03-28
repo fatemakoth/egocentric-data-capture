@@ -145,20 +145,15 @@ def to_tile(frame, label: str):
 
 
 def make_combined(orbbec_color: str, orbbec_depth: str,
-                  kreo1: str, kreo2: str,
                   out_path: str,
                   progress_cb=None) -> bool:
     """
-    2x2 grid:
-      TL: Orbbec Color  |  TR: Orbbec Depth
-      BL: Kreo 1        |  BR: Kreo 2
+    1x2 grid: Orbbec Color | Orbbec Depth
     """
-    log.info("Building 2x2 combined grid...")
+    log.info("Building combined side-by-side grid...")
     sources = [
         ('oc', 'Orbbec Color', orbbec_color),
         ('od', 'Orbbec Depth', orbbec_depth),
-        ('k1', 'Kreo 1 (L)',   kreo1),
-        ('k2', 'Kreo 2 (R)',   kreo2),
     ]
 
     caps = {}
@@ -175,13 +170,13 @@ def make_combined(orbbec_color: str, orbbec_depth: str,
             caps[key] = (None, label)
 
     grid_w  = TILE_W * 2
-    grid_h  = TILE_H * 2
+    grid_h  = TILE_H
     writer  = cv2.VideoWriter(out_path, cv2.VideoWriter_fourcc(*'mp4v'),
                               FPS, (grid_w, grid_h))
     frame_n = 0
 
     while True:
-        tiles     = {}
+        tiles      = {}
         any_active = False
         for key, (cap, label) in caps.items():
             if cap is not None:
@@ -193,16 +188,11 @@ def make_combined(orbbec_color: str, orbbec_depth: str,
 
         if not any_active: break
 
-        top  = np.hstack([to_tile(tiles['oc'][0], tiles['oc'][1]),
-                          to_tile(tiles['od'][0], tiles['od'][1])])
-        bot  = np.hstack([to_tile(tiles['k1'][0], tiles['k1'][1]),
-                          to_tile(tiles['k2'][0], tiles['k2'][1])])
-        grid = np.vstack([top, bot])
+        row = np.hstack([to_tile(tiles['oc'][0], tiles['oc'][1]),
+                         to_tile(tiles['od'][0], tiles['od'][1])])
+        cv2.line(row, (TILE_W, 0), (TILE_W, grid_h), (40, 40, 40), 2)
 
-        cv2.line(grid, (TILE_W, 0),      (TILE_W, grid_h), (40,40,40), 2)
-        cv2.line(grid, (0,      TILE_H), (grid_w, TILE_H), (40,40,40), 2)
-
-        writer.write(grid)
+        writer.write(row)
         frame_n += 1
         if frame_n % 300 == 0:
             log.info(f"  Combined: {frame_n} frames written")

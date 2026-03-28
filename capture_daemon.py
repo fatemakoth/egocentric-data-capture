@@ -2,19 +2,18 @@
 """
 Capture Daemon — entry point, runs on Pi boot as systemd service.
 
-Starts the FastAPI web server and watches GPIO buttons.
-Physical buttons hit the same HTTP endpoints as the UI buttons.
+Starts the FastAPI web server and watches GPIO button.
+Physical button hits the same HTTP endpoint as the UI button.
 
 Wiring:
-  Button 1 (FOV Check)  : GPIO 17 (Pin 11) → GND (Pin 9)
-  Button 2 (Start Rec)  : GPIO 27 (Pin 13) → GND (Pin 14)
+  Button (Start Rec) : GPIO 27 (Pin 13) → GND (Pin 14)
 """
 import sys, os, time, signal, threading, logging, requests
 
 # Make capture package importable from repo root
 sys.path.insert(0, os.path.dirname(__file__))
 
-from capture.config import PIN_FOV_CHECK, PIN_START_REC, DEBOUNCE_S, UI_PORT
+from capture.config import PIN_START_REC, DEBOUNCE_S, UI_PORT, GDRIVE_FOLDER_ID
 
 logging.basicConfig(
     level=logging.INFO,
@@ -31,12 +30,11 @@ BASE_URL = f"http://127.0.0.1:{UI_PORT}"
 try:
     import lgpio
     h = lgpio.gpiochip_open(0)
-    lgpio.gpio_claim_input(h, PIN_FOV_CHECK, lgpio.SET_PULL_UP)
     lgpio.gpio_claim_input(h, PIN_START_REC, lgpio.SET_PULL_UP)
     GPIO_OK = True
-    log.info(f"GPIO ready — FOV=GPIO{PIN_FOV_CHECK}  START=GPIO{PIN_START_REC}")
+    log.info(f"GPIO ready — START=GPIO{PIN_START_REC}")
 except Exception as e:
-    log.warning(f"GPIO unavailable: {e} — buttons disabled, use web UI only")
+    log.warning(f"GPIO unavailable: {e} — button disabled, use web UI only")
     GPIO_OK = False
     h = None
 
@@ -53,29 +51,22 @@ def _post(path: str):
 
 def gpio_loop():
     if not GPIO_OK: return
-    prev_fov   = prev_start = 1
-    last_fov   = last_start = 0
+    prev_start = 1
+    last_start = 0
 
     while not _daemon_stop.is_set():
         now = time.time()
         try:
-            cur_fov   = lgpio.gpio_read(h, PIN_FOV_CHECK)
             cur_start = lgpio.gpio_read(h, PIN_START_REC)
         except Exception as e:
             log.error(f"GPIO read error: {e}"); time.sleep(0.5); continue
 
         # Falling edge = button press
-        if prev_fov == 1 and cur_fov == 0 and (now - last_fov) > DEBOUNCE_S:
-            last_fov = now
-            log.info("Button 1 pressed → FOV check")
-            threading.Thread(target=_post, args=("/gpio/fov",), daemon=True).start()
-
         if prev_start == 1 and cur_start == 0 and (now - last_start) > DEBOUNCE_S:
             last_start = now
-            log.info("Button 2 pressed → start recording")
+            log.info("Button pressed → start recording")
             threading.Thread(target=_post, args=("/gpio/start",), daemon=True).start()
 
-        prev_fov   = cur_fov
         prev_start = cur_start
         time.sleep(0.01)
 
@@ -85,6 +76,22 @@ def shutdown(signum, frame):
     _daemon_stop.set()
     if GPIO_OK: lgpio.gpiochip_close(h)
     sys.exit(0)
+
+
+UPLOAD_SWEEP_INTERVAL = 300   # seconds between upload sweeps (5 minutes)
+
+
+def upload_sweep_loop():
+    """Periodically upload any completed sessions not yet on Google Drive."""
+    if not GDRIVE_FOLDER_ID:
+        return
+    from capture.pipeline.session import sweep_and_upload
+    while not _daemon_stop.is_set():
+        try:
+            sweep_and_upload()
+        except Exception as e:
+            log.error(f"Upload sweep error: {e}")
+        _daemon_stop.wait(timeout=UPLOAD_SWEEP_INTERVAL)
 
 
 def main():
@@ -98,6 +105,9 @@ def main():
 
     # GPIO in background
     threading.Thread(target=gpio_loop, daemon=True).start()
+
+    # Upload sweep in background (catches missed/failed uploads on restart)
+    threading.Thread(target=upload_sweep_loop, daemon=True).start()
 
     # Start web server (blocks)
     from capture.ui.server import run
