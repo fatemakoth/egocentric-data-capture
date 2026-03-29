@@ -2,27 +2,33 @@
 Central config — edit this file only for hardware changes.
 """
 import os
+from dotenv import load_dotenv
+
+# Load .env file for AWS credentials
+load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'))
 
 # ── Paths ─────────────────────────────────────────────────────────
-OUTPUT_DIR   = "/mnt/ssd/recordings"
-ORBBEC_REC   = os.path.expanduser("~/ob_examples_build/bin/ob_device_record_nogui")
-ORBBEC_LIB   = os.path.expanduser(
-    "~/OrbbecSDK_fresh/OrbbecSDK_v2.7.6_202602021228_d712cda_linux_arm64/lib")
+OUTPUT_DIR = "/mnt/ssd/recordings"
+ORBBEC_REC   = os.path.expanduser('~/ob_simple')
+ORBBEC_LIB = os.path.expanduser("~/OrbbecSDK_fresh/OrbbecSDK_C_C++_v1.10.27_20250925_0549823_linux_arm64_release/OrbbecSDK_v1.10.27/Example/bin")
 
 # ── Capture settings ──────────────────────────────────────────────
 FPS              = 30
 CAPTURE_DURATION = 60    # seconds — fixed 1-minute sessions
 
 # ── GPIO pins ─────────────────────────────────────────────────────
-PIN_START_REC = 27    # button — start recording  (GPIO27, Pin 13)
+PIN_START_REC = 27   # SW2 — start recording (Pin 13)
+PIN_STOP_REC  = 17   # SW1 — stop recording  (Pin 11)
+PIN_LED_REC   = 22   # L1  — ON while recording (Pin 15)
+PIN_LED_DONE  = 5    # L2  — ON when recording complete (Pin 29)
+PIN_BUZZER    = 26   # Buzzer — beep on recording start (Pin 37)
 DEBOUNCE_S    = 0.05
 
-# ── Google Drive upload ───────────────────────────────────────────
-# Set GDRIVE_FOLDER_ID to enable automatic upload after each session.
-# GDRIVE_CREDENTIALS: path to a service account JSON key file.
-# Share your Drive folder with the service account email to grant access.
-GDRIVE_CREDENTIALS = "/home/pi/fatemakoth01@gmailcom.json"
-GDRIVE_FOLDER_ID   = "1YJNMUwoExSapNB1yBRvOoyEFe27OaF7X"
+# ── AWS S3 upload ─────────────────────────────────────────────────
+S3_BUCKET             = "autocapture-videos"
+S3_REGION             = "ap-south-1"
+AWS_ACCESS_KEY_ID     = os.getenv("AWS_ACCESS_KEY_ID")
+AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
 
 # ── Web UI ────────────────────────────────────────────────────────
 UI_HOST = "0.0.0.0"

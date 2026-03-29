@@ -105,10 +105,6 @@ def get_status():
     return state
 
 
-# ── GPIO bridge (called by capture_daemon.py) ─────────────────────
-@app.post("/gpio/start")
-def gpio_start():
-    return start_recording()
 
 
 # ── Serve UI ──────────────────────────────────────────────────────
