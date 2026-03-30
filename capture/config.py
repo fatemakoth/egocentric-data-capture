@@ -9,7 +9,7 @@ load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'))
 
 # ── Paths ─────────────────────────────────────────────────────────
 OUTPUT_DIR = "/mnt/ssd/recordings"
-ORBBEC_REC   = os.path.expanduser('~/ob_simple')
+ORBBEC_REC   = os.path.expanduser('~/ob_recorder_headless')
 ORBBEC_LIB = os.path.expanduser("~/OrbbecSDK_fresh/OrbbecSDK_C_C++_v1.10.27_20250925_0549823_linux_arm64_release/OrbbecSDK_v1.10.27/Example/bin")
 
 # ── Capture settings ──────────────────────────────────────────────

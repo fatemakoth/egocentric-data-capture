@@ -1,8 +1,7 @@
-"""Quick loop test — 3 sessions x 10s."""
+"""Loop test — 3 sessions x 10s to verify bag recording works."""
 import time, logging, os, sys
 sys.path.insert(0, os.path.dirname(__file__))
-from capture.config import (OUTPUT_DIR, ORBBEC_REC, ORBBEC_LIB,
-                             S3_BUCKET, S3_REGION)
+from capture.config import OUTPUT_DIR, ORBBEC_REC, ORBBEC_LIB
 from capture.cameras.orbbec import OrbbecRecorder
 from capture.pipeline.session import upload_in_background
 
@@ -12,11 +11,11 @@ log = logging.getLogger(__name__)
 
 SESSIONS    = 3
 DURATION_S  = 10
-BUFFER_S    = 10
-MIN_COLOR_MB = 5.0   # color MP4 must be at least this big
-MIN_BAG_KB   = 8.0   # bag can be tiny (depth-only after reset)
+BUFFER_S    = 5
+MIN_BAG_MB  = 5.0
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)
+upload_threads = []
 
 log.info("=" * 50)
 log.info(f"Loop test — {SESSIONS} sessions x {DURATION_S}s")
@@ -29,7 +28,7 @@ for i in range(1, SESSIONS + 1):
 
     rec = OrbbecRecorder(bag_path, ORBBEC_REC, ORBBEC_LIB)
     if not rec.start():
-        log.error("Failed to start recorder, skipping session")
+        log.error("Failed to start recorder, skipping")
         continue
 
     log.info(f"Recording for {DURATION_S}s...")
@@ -38,22 +37,22 @@ for i in range(1, SESSIONS + 1):
     log.info("Stopping recorder...")
     rec.stop()
 
-    # Check color file
-    color_path = bag_path.replace(".bag", "_color.mp4")
-    color_mb = os.path.getsize(color_path) / 1e6 if os.path.exists(color_path) else 0
-    bag_kb   = os.path.getsize(bag_path) / 1e3 if os.path.exists(bag_path) else 0
+    bag_mb = os.path.getsize(bag_path) / 1e6 if os.path.exists(bag_path) else 0
+    log.info(f"Bag size: {bag_mb:.1f} MB")
 
-    log.info(f"Color: {color_mb:.1f} MB | Depth bag: {bag_kb:.1f} KB")
-
-    if color_mb < MIN_COLOR_MB:
-        log.error(f"Color too small ({color_mb:.1f} MB) — session failed!")
+    if bag_mb < MIN_BAG_MB:
+        log.error(f"Bag too small ({bag_mb:.1f} MB) — recording failed!")
     else:
         log.info(f"Session {i} OK — uploading to S3...")
-        session_id = ts
-        upload_in_background(bag_path, session_id)
+        t = upload_in_background(bag_path, ts)
+        upload_threads.append(t)
 
     if i < SESSIONS:
         log.info(f"Buffer {BUFFER_S}s before next session...")
         time.sleep(BUFFER_S)
+
+log.info("Waiting for uploads to complete...")
+for t in upload_threads:
+    t.join(timeout=300)
 
 log.info("Loop test complete.")
